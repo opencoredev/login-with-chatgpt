@@ -105,11 +105,26 @@ export function useLoginWithChatGPT(
     [basePath, doFetch],
   );
 
+  // The browser applies Set-Cookie even for a superseded response. Send session
+  // writes in order, but don't make the next request wait for clipboard or popup work.
+  const sessionWrite = useRef(Promise.resolve());
+  const post = useCallback(
+    <T>(path: "/login" | "/logout") => {
+      const result = sessionWrite.current.then(() => request<T>(path, { method: "POST" }));
+      // Keep the queue usable after failure. The caller still receives the error.
+      sessionWrite.current = result.then(() => {}, () => {});
+      return result;
+    },
+    [request],
+  );
+
   const copyCode = useCallback(async () => {
+    const attempt = attemptRef.current;
     const code = state.userCode;
     if (!code || typeof navigator === "undefined" || !navigator.clipboard) return;
     try {
       await navigator.clipboard.writeText(code);
+      if (attempt !== attemptRef.current) return;
       setState((prev) => ({ ...prev, copied: true }));
     } catch {
       // clipboard permission denied — the code is still visible for manual entry
@@ -131,7 +146,7 @@ export function useLoginWithChatGPT(
     const attempt = ++attemptRef.current;
     setState({ status: "connecting", copied: false });
     try {
-      const data = await request<LoginResponse>("/login", { method: "POST" });
+      const data = await post<LoginResponse>("/login");
       if (attempt !== attemptRef.current) return;
 
       // Copy the code BEFORE opening the popup. Opening a window first steals
@@ -178,18 +193,18 @@ export function useLoginWithChatGPT(
       setState({ status: "error", error: err.message, copied: false });
       optionsRef.current.onError?.(err);
     }
-  }, [autoCopyCode, openPopup, request]);
+  }, [autoCopyCode, openPopup, post]);
 
   const logout = useCallback(async () => {
     const attempt = ++attemptRef.current;
     try {
-      await request("/logout", { method: "POST" });
+      await post("/logout");
     } catch {
       // best-effort — clear locally regardless
     }
     if (attempt !== attemptRef.current) return;
     setState({ status: "unauthenticated", copied: false });
-  }, [request]);
+  }, [post]);
 
   // Hydrate the current session on mount.
   useEffect(() => {
