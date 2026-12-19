@@ -87,6 +87,8 @@ export function useLoginWithChatGPT(
   const [state, setState] = useState<LoginWithChatGPTState>({ status: "loading", copied: false });
 
   // Stable refs so effects and callbacks don't churn on every render.
+  // A newer login or logout supersedes earlier requests, including mount hydration.
+  const attemptRef = useRef(0);
   const popupRef = useRef<Window | null>(null);
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -126,9 +128,11 @@ export function useLoginWithChatGPT(
   }, [state.verificationUrl]);
 
   const login = useCallback(async (loginOptions: LoginWithChatGPTLoginOptions = {}) => {
+    const attempt = ++attemptRef.current;
     setState({ status: "connecting", copied: false });
     try {
       const data = await request<LoginResponse>("/login", { method: "POST" });
+      if (attempt !== attemptRef.current) return;
 
       // Copy the code BEFORE opening the popup. Opening a window first steals
       // focus from this document, and `clipboard.writeText` rejects when the
@@ -146,6 +150,7 @@ export function useLoginWithChatGPT(
         } catch {
           // clipboard denied — the code stays visible with a Copy button
         }
+        if (attempt !== attemptRef.current) return;
       }
 
       // Open or navigate the popup after copying. A caller can pass a pre-opened
@@ -168,6 +173,7 @@ export function useLoginWithChatGPT(
         copied,
       });
     } catch (error) {
+      if (attempt !== attemptRef.current) return;
       const err = error instanceof Error ? error : new Error("Login failed.");
       setState({ status: "error", error: err.message, copied: false });
       optionsRef.current.onError?.(err);
@@ -175,20 +181,23 @@ export function useLoginWithChatGPT(
   }, [autoCopyCode, openPopup, request]);
 
   const logout = useCallback(async () => {
+    const attempt = ++attemptRef.current;
     try {
       await request("/logout", { method: "POST" });
     } catch {
       // best-effort — clear locally regardless
     }
+    if (attempt !== attemptRef.current) return;
     setState({ status: "unauthenticated", copied: false });
   }, [request]);
 
   // Hydrate the current session on mount.
   useEffect(() => {
     let active = true;
+    const attempt = attemptRef.current;
     request<StatusResponse>("/session")
       .then((data) => {
-        if (!active) return;
+        if (!active || attempt !== attemptRef.current) return;
         if (data.status === "authenticated") {
           setState({ status: "authenticated", user: data.user, copied: false });
         } else {
@@ -196,7 +205,7 @@ export function useLoginWithChatGPT(
         }
       })
       .catch(() => {
-        if (!active) return;
+        if (!active || attempt !== attemptRef.current) return;
         setState({ status: "unauthenticated", copied: false });
       });
     return () => {
