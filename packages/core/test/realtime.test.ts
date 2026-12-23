@@ -193,6 +193,15 @@ describe("ChatGPT Realtime", () => {
     });
   });
 
+  test("decodes JSON-serialized caption bytes directly and inside data messages", () => {
+    const event = { type: "live_captioning_text", text: "Café 🎧" };
+    const bytes = new TextEncoder().encode(JSON.stringify(event));
+    for (const data of [JSON.stringify(bytes), JSON.stringify([...bytes])]) {
+      expect(parseChatGPTRealtimeEvent(data)).toEqual(event);
+      expect(parseChatGPTRealtimeEvent(JSON.stringify({ type: "data_message", data }))).toEqual(event);
+    }
+  });
+
   test("encodes interruption and other control actions", () => {
     expect(createChatGPTRealtimeAction("stop_speaking")).toEqual({
       type: "action_request",
