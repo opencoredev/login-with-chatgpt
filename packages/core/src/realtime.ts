@@ -498,7 +498,7 @@ export function parseChatGPTRealtimeEvent(input: unknown): ChatGPTRealtimeEvent 
   let value = decodeWireValue(input);
   for (let depth = 0; depth < 4; depth += 1) {
     if (typeof value === "string") {
-      try { value = JSON.parse(value); } catch { return undefined; }
+      try { value = decodeWireValue(JSON.parse(value)); } catch { return undefined; }
       continue;
     }
     if (isRecord(value) && value["type"] === "data_message" && "data" in value) {
@@ -542,11 +542,12 @@ function decodeWireValue(value: unknown): unknown {
   if (Array.isArray(value) && value.every((item) => Number.isInteger(item))) {
     return new TextDecoder().decode(Uint8Array.from(value as number[]));
   }
-  if (isRecord(value)) {
+  if (isRecord(value) && !("type" in value)) {
     const numeric = Object.keys(value);
     if (numeric.length > 0 && numeric.every((key) => /^\d+$/.test(key))) {
       return new TextDecoder().decode(Uint8Array.from(
-        numeric.sort((a, b) => Number(a) - Number(b)).map((key) => Number(value[key])),
+        numeric.sort((a, b) => Number(a) - Number(b)),
+        (key) => Number(value[key]),
       ));
     }
   }
