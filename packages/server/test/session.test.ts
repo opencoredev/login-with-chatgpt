@@ -91,4 +91,28 @@ describe("SessionManager", () => {
     expect(await manager.load("pending-1")).toBeUndefined();
     expect((await manager.load("auth-1"))?.status).toBe("authenticated");
   });
+
+  test("polling renews an authenticated session and stores the tokens it read", async () => {
+    let clock = 1000;
+    const store = new MemoryStore<StoredSession>({ now: () => clock });
+    const config = resolveConfig({ fetch: createOpenAIMock() });
+    const manager = new SessionManager({ config, store, sessionTtlMs: 60_000, secret: "s", now: () => clock });
+    await manager.startDeviceLogin("sid");
+    clock += 2000;
+    const { tokens } = await manager.advance("sid");
+
+    // Each poll lands inside the TTL that the previous one renewed.
+    for (let poll = 0; poll < 3; poll++) {
+      clock += 40_000;
+      expect((await manager.advance("sid")).tokens).toEqual(tokens);
+      expect(store.get("sid")?.updatedAt).toBe(clock);
+    }
+
+    // Plain tokens win over a leftover ciphertext, and the next poll encrypts them.
+    const plain = { accessToken: "plain", accountId: "acct_2", expiresAt: clock + 600_000 };
+    store.set("sid", { ...store.get("sid")!, tokensPlain: plain });
+    await manager.advance("sid");
+    expect(store.get("sid")?.tokensPlain).toBeUndefined();
+    expect((await manager.load("sid"))?.tokens).toEqual(plain);
+  });
 });

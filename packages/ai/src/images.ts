@@ -240,6 +240,25 @@ async function runImageRequest(
   };
 }
 
+/** All but the last character of the longest blank line, `\r\n\r\n`. */
+const MAX_SPLIT_BLANK_LINE = 3;
+
+/** Joins the `data:` lines of one server-sent event. */
+function readEventData(block: string): string {
+  const data: string[] = [];
+  let start = 0;
+  while (start <= block.length) {
+    const newline = block.indexOf("\n", start);
+    const next = newline === -1 ? block.length : newline;
+    if (block.startsWith("data:", start)) {
+      const end = newline > start && block[newline - 1] === "\r" ? newline - 1 : next;
+      data.push(block.slice(start + 5, end).trimStart());
+    }
+    start = next + 1;
+  }
+  return data.join("\n");
+}
+
 async function readImageResponse(
   response: Response,
   onPartialImage: (base64: string, partialImageIndex: number) => Promise<void>,
@@ -258,16 +277,17 @@ async function readImageResponse(
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  let buffer = "";
+  // The unfinished event. One image spans hundreds of network chunks, so its text
+  // is kept in pieces and only new text is searched for the blank line that ends
+  // it. Rescanning everything per chunk is quadratic in the image size.
+  let pending: string[] = [];
+  // The last characters received, because a blank line can be split across chunks.
+  let tail = "";
   let finalCall: ImageGenerationCall | undefined;
   let streamError: ChatGPTImageError | undefined;
 
   const consumeBlock = async (block: string) => {
-    const data = block
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).trimStart())
-      .join("\n");
+    const data = readEventData(block);
     if (!data || data === "[DONE]") return;
 
     let event: unknown;
@@ -293,13 +313,21 @@ async function readImageResponse(
   try {
     while (true) {
       const { value, done } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      const blocks = buffer.split(/\r?\n\r?\n/);
-      buffer = blocks.pop() ?? "";
-      for (const block of blocks) await consumeBlock(block);
+      const text = tail + decoder.decode(value, { stream: !done });
+      const blocks = text.includes("\n") ? text.split(/\r?\n\r?\n/) : [text];
+      const rest = blocks.pop() ?? "";
+      for (const block of blocks) {
+        pending.push(block);
+        const complete = pending.join("");
+        pending = [];
+        await consumeBlock(complete);
+      }
+      tail = rest.slice(-MAX_SPLIT_BLANK_LINE);
+      pending.push(rest.slice(0, rest.length - tail.length));
       if (done) break;
     }
-    if (buffer.trim()) await consumeBlock(buffer);
+    const last = pending.join("") + tail;
+    if (last.trim()) await consumeBlock(last);
   } finally {
     reader.releaseLock();
   }
