@@ -1,6 +1,6 @@
 {
   "name": "@opencoredev/loginwithchatgpt-server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Server handler for Login with ChatGPT: login, Codex responses, and experimental private WebRTC voice with server-owned tools.",
   "type": "module",
   "license": "MIT",
@@ -30,7 +30,7 @@
     "prepublishOnly": "rm -rf dist && bun run build"
   },
   "dependencies": {
-    "@opencoredev/loginwithchatgpt-core": "^0.2.0"
+    "@opencoredev/loginwithchatgpt-core": "^0.3.0"
   },
   "keywords": [
     "chatgpt",
