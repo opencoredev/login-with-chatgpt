@@ -189,7 +189,8 @@ async function runImageRequest(
   headers.set("content-type", "application/json");
   headers.set("accept", "text/event-stream, application/json");
 
-  const response = await client.fetch(client.responsesUrl, {
+  const { fetch } = client;
+  const response = await fetch(client.responsesUrl, {
     method: "POST",
     headers,
     credentials: client.credentials,

@@ -164,7 +164,8 @@ export async function exchangeChatGPTRealtimeWebSession(
 ): Promise<ChatGPTRealtimeWebAuth> {
   const sessionCookies = normalizeRealtimeSessionCookies(options.sessionToken, options.sessionCookies);
   const deviceId = options.deviceId?.trim() || createUuid();
-  const response = await options.config.fetch(`${options.config.realtimeBaseUrl}/api/auth/session`, {
+  const { fetch } = options.config;
+  const response = await fetch(`${options.config.realtimeBaseUrl}/api/auth/session`, {
     method: "GET",
     headers: {
       accept: "application/json",
@@ -393,7 +394,8 @@ export async function createChatGPTRealtimeCall(
   headers.set("Referer", `${options.config.realtimeBaseUrl}/`);
 
   const requestUrl = `${options.config.realtimeBaseUrl}${path}?dcid=0`;
-  const response = await options.config.fetch(requestUrl, {
+  const { fetch } = options.config;
+  const response = await fetch(requestUrl, {
     method: "POST",
     headers,
     body: form,

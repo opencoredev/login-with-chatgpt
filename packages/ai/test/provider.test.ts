@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ChatGPTImageError, ChatGPTProxyError, createChatGPT, createChatGPTProxyProvider } from "../src/index.ts";
-import { createMockFetch, jsonResponse, makeAccessToken } from "../../core/test/helpers.ts";
+import { createMockFetch, createNativeLikeFetch, jsonResponse, makeAccessToken } from "../../core/test/helpers.ts";
 
 describe("createChatGPT", () => {
   test("returns a callable provider with responses + openai accessors", () => {
@@ -294,6 +294,24 @@ describe("createChatGPTProxyProvider", () => {
       expect(partials).toEqual(["cGFydA=="]);
       expect(result.data[0]).toMatchObject({ base64: "ZG9uZQ==", revisedPrompt: "é😀" });
     }
+  });
+
+  test("generates and edits images with the browser's own fetch, global or passed in", async () => {
+    const event = { type: "response.output_item.done", item: { type: "image_generation_call", result: "ZG9uZQ==" } };
+    const fetch = createNativeLikeFetch(() => sseResponse([event]));
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetch;
+    try {
+      for (const chatgpt of [createChatGPTProxyProvider(), createChatGPTProxyProvider({ fetch })]) {
+        const generated = await chatgpt.images.generate({ prompt: "image" });
+        const edited = await chatgpt.images.edit({ prompt: "image", images: [{ data: "data:image/png;base64,aQ==" }] });
+        expect([generated.data[0]?.base64, edited.data[0]?.base64]).toEqual(["ZG9uZQ==", "ZG9uZQ=="]);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    expect(fetch.calls.map((call) => call.url)).toEqual(Array(4).fill("/api/chatgpt/responses"));
+    expect(fetch.calls[0]?.init).toMatchObject({ method: "POST", credentials: "same-origin" });
   });
 
   test("releases the response stream reader when reading fails", async () => {
