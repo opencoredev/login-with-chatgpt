@@ -55,3 +55,13 @@ export function createMockFetch(
   fn.calls = calls;
   return fn;
 }
+
+/** A mock fetch that, like the native one in browsers, rejects being called as another object's method. */
+export function createNativeLikeFetch(handler: Parameters<typeof createMockFetch>[0]): ReturnType<typeof createMockFetch> {
+  const inner = createMockFetch(handler);
+  const native = function (this: unknown, ...args: Parameters<typeof inner>) {
+    if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+    return inner(...args);
+  };
+  return Object.assign(native, { calls: inner.calls, preconnect: inner.preconnect });
+}

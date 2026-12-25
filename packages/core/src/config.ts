@@ -56,6 +56,7 @@ export interface ResolvedConfig {
   realtimeWebClientId: string;
   originator: string;
   clientVersion: string;
+  /** Take it off the config before calling it: browsers reject `config.fetch(...)` on a native fetch. */
   fetch: FetchLike;
   /** OAuth token endpoint (`{issuer}/oauth/token`). */
   tokenUrl: string;

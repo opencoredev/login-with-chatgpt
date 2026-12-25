@@ -36,9 +36,10 @@ export async function requestDeviceCode(
   now: () => number = Date.now,
 ): Promise<DeviceCode> {
   const url = `${config.deviceApiBase}/deviceauth/usercode`;
+  const { fetch } = config;
   let response: Response;
   try {
-    response = await config.fetch(url, {
+    response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ client_id: config.clientId }),
@@ -84,9 +85,10 @@ export async function pollDeviceCode(
   device: Pick<DeviceCode, "deviceAuthId" | "userCode">,
 ): Promise<DevicePollResult> {
   const url = `${config.deviceApiBase}/deviceauth/token`;
+  const { fetch } = config;
   let response: Response;
   try {
-    response = await config.fetch(url, {
+    response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ device_auth_id: device.deviceAuthId, user_code: device.userCode }),

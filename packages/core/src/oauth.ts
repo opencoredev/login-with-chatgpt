@@ -64,9 +64,10 @@ export async function exchangeAuthorizationCode(
     redirect_uri: params.redirectUri,
   });
 
+  const { fetch } = config;
   let response: Response;
   try {
-    response = await config.fetch(config.tokenUrl, {
+    response = await fetch(config.tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
       body,
@@ -99,9 +100,10 @@ export async function refreshTokens(
   config: ResolvedConfig,
   refreshToken: string,
 ): Promise<ChatGPTTokens> {
+  const { fetch } = config;
   let response: Response;
   try {
-    response = await config.fetch(config.tokenUrl, {
+    response = await fetch(config.tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
