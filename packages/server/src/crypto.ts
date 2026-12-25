@@ -8,15 +8,30 @@ import { base64UrlDecodeToBytes, base64UrlEncode } from "@opencoredev/loginwithc
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-async function hmacKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
+/**
+ * Remembers the key for the last secret, because deriving a key costs more than
+ * using it and a server normally has one secret. It stores the finished key, not
+ * the promise: some edge runtimes can't await a promise from another request.
+ */
+function rememberKey(derive: (secret: string) => Promise<CryptoKey>): (secret: string) => Promise<CryptoKey> {
+  let last: { secret: string; key: CryptoKey } | undefined;
+  return async (secret) => {
+    if (last?.secret === secret) return last.key;
+    const key = await derive(secret);
+    last = { secret, key };
+    return key;
+  };
+}
+
+const hmacKey = rememberKey((secret) =>
+  crypto.subtle.importKey(
     "raw",
     encoder.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"],
-  );
-}
+  ),
+);
 
 /** Signs `value` and returns `value.signature` (base64url HMAC). */
 export async function sign(value: string, secret: string): Promise<string> {
@@ -38,10 +53,10 @@ export async function unsign(signed: string, secret: string): Promise<string | u
   return timingSafeEqual(new Uint8Array(expected), providedBytes) ? value : undefined;
 }
 
-async function aesKey(secret: string): Promise<CryptoKey> {
+const aesKey = rememberKey(async (secret) => {
   const digest = await crypto.subtle.digest("SHA-256", encoder.encode(secret));
   return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
-}
+});
 
 /** Encrypts a JSON-serializable value to an `iv.ciphertext` base64url string. */
 export async function encryptJson(value: unknown, secret: string): Promise<string> {

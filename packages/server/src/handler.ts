@@ -16,6 +16,7 @@ import {
   createCodexFetch,
   createChatGPTRealtimeCall,
   listCodexModels,
+  normalizeResponsesBody,
   parseChatGPTRealtimeSessionOptions,
   randomToken,
   resolveConfig,
@@ -244,9 +245,10 @@ export function createChatGPTHandler(options: CreateChatGPTHandlerOptions = {}):
           store: responsesProxy.rateLimit?.store ?? new MemoryStore<RateLimitBucket>({ now }),
         };
 
+  const sessionStore = options.sessionStore ?? new MemoryStore<StoredSession>({ now });
   const sessions = new SessionManager({
     config,
-    store: options.sessionStore ?? new MemoryStore<StoredSession>({ now }),
+    store: sessionStore,
     sessionTtlMs: options.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS,
     secret,
     now,
@@ -368,11 +370,15 @@ export function createChatGPTHandler(options: CreateChatGPTHandlerOptions = {}):
     return json(toPublic(data));
   }
 
-  async function handleSession(request: Request): Promise<Response> {
+  /** Reads the store directly: the public session has no tokens, so there is nothing to decrypt. */
+  async function readPublicSession(request: Request): Promise<PublicSession> {
     const sessionId = await readSessionId(request);
-    if (!sessionId) return json({ status: "unauthenticated" satisfies LoginStatus });
-    const data = await sessions.load(sessionId);
-    return json(data ? toPublic(data) : { status: "unauthenticated" });
+    const stored = sessionId ? await sessionStore.get(sessionId) : undefined;
+    return stored ? toPublic(stored) : { status: "unauthenticated" };
+  }
+
+  async function handleSession(request: Request): Promise<Response> {
+    return json(await readPublicSession(request));
   }
 
   async function handleLogout(request: Request): Promise<Response> {
@@ -428,15 +434,13 @@ export function createChatGPTHandler(options: CreateChatGPTHandlerOptions = {}):
       return json({ error: "not_authenticated" }, { status: 401 });
     }
 
-    const codexFetch = createCodexFetch({
-      config,
+    const responsesDefaults: CodexResponsesOptions = {
       instructions: options.instructions,
       reasoningEffort: options.reasoningEffort,
       reasoningSummary: options.reasoningSummary,
       textVerbosity: options.textVerbosity,
       serviceTier: options.serviceTier,
-      getAuth: () => ({ accessToken: tokens.accessToken, accountId: tokens.accountId as string }),
-    });
+    };
 
     const serviceTier = readServiceTierHeader(request);
     if (serviceTier instanceof Response) return serviceTier;
@@ -449,24 +453,30 @@ export function createChatGPTHandler(options: CreateChatGPTHandlerOptions = {}):
       maxRequestBytes: maxResponsesBodyBytes,
       serviceTier,
       reasoningEffort,
+      responsesDefaults,
     });
     if (policyResult instanceof Response) return policyResult;
 
     try {
+      const { fetch: baseFetch } = config;
+      // The body is already in its final form. Attaching it below `createCodexFetch`
+      // saves parsing and serializing up to 40 MB a second time.
       const proxyResponses = (body: string) =>
-        codexFetch(`${config.codexBaseUrl}/responses`, {
+        createCodexFetch({
+          config: { ...config, fetch: ((url, init) => baseFetch(url, { ...init, body })) as typeof baseFetch },
+          getAuth: () => ({ accessToken: tokens.accessToken, accountId: tokens.accountId as string }),
+        })(`${config.codexBaseUrl}/responses`, {
           method: "POST",
           headers: { "content-type": "application/json", accept: "text/event-stream" },
-          body,
           signal: request.signal,
         });
-      let upstream = await proxyResponses(policyResult);
+      let upstream = await proxyResponses(policyResult.body);
       // Surface (and log) upstream errors instead of forwarding an empty/opaque
       // body, which the AI SDK reports only as a generic "No output" error.
       if (!upstream.ok) {
         let errorBody = await upstream.text();
         if (serviceTier === "fast" && isUnsupportedServiceTierError(errorBody)) {
-          upstream = await proxyResponses(removeResponsesField(policyResult, "service_tier"));
+          upstream = await proxyResponses(serializeWithoutServiceTier(policyResult.payload, responsesDefaults));
           if (upstream.ok) {
             const headers = new Headers();
             headers.set("content-type", upstream.headers.get("content-type") ?? "text/event-stream");
@@ -615,12 +625,7 @@ export function createChatGPTHandler(options: CreateChatGPTHandlerOptions = {}):
     handler,
     fetch: handler,
     proxyFetch: createProxyFetch,
-    getSession: async (request) => {
-      const sessionId = await readSessionId(request);
-      if (!sessionId) return { status: "unauthenticated" };
-      const data = await sessions.load(sessionId);
-      return data ? toPublic(data) : { status: "unauthenticated" };
-    },
+    getSession: readPublicSession,
     getTokens: dangerouslyGetTokens,
     dangerouslyGetTokens,
     getModels: getModelsForRequest,
@@ -683,8 +688,9 @@ async function prepareResponsesPayload(
     maxRequestBytes: number;
     serviceTier?: CodexServiceTier;
     reasoningEffort?: ReasoningEffort;
+    responsesDefaults: CodexResponsesOptions;
   },
-): Promise<string | Response> {
+): Promise<{ payload: Record<string, unknown>; body: string } | Response> {
   const text = await readTextBody(request, options.maxRequestBytes);
   if (text === undefined) {
     return json(
@@ -712,7 +718,7 @@ async function prepareResponsesPayload(
         effort: options.reasoningEffort,
       };
     }
-    return JSON.stringify(parsed);
+    return { payload: parsed, body: JSON.stringify(normalizeResponsesBody(parsed, options.responsesDefaults)) };
   } catch {
     return json({ error: "invalid_responses_request", message: "Expected a JSON object body." }, { status: 400 });
   }
@@ -742,15 +748,9 @@ function isUnsupportedServiceTierError(body: string): boolean {
   return body.toLowerCase().includes("unsupported service_tier");
 }
 
-function removeResponsesField(body: string, field: string): string {
-  try {
-    const parsed = JSON.parse(body);
-    if (!isRecord(parsed)) return body;
-    delete parsed[field];
-    return JSON.stringify(parsed);
-  } catch {
-    return body;
-  }
+function serializeWithoutServiceTier(payload: Record<string, unknown>, defaults: CodexResponsesOptions): string {
+  const { service_tier: _removed, ...rest } = payload;
+  return JSON.stringify(normalizeResponsesBody(rest, defaults));
 }
 
 function isModelAllowed(model: string, allowedModels: ResponsesProxyPolicy["allowedModels"]): boolean {

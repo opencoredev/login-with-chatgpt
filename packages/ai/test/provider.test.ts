@@ -269,6 +269,33 @@ describe("createChatGPTProxyProvider", () => {
     } satisfies Partial<ChatGPTImageError>);
   });
 
+  test("reads image events wherever the network splits them", async () => {
+    const event = (value: unknown) => JSON.stringify(value);
+    const partial = { type: "response.image_generation_call.partial_image", partial_image_index: 1, partial_image_b64: "cGFydA==" };
+    const done = { type: "response.output_item.done", item: { type: "image_generation_call", result: "ZG9uZQ==", revised_prompt: "é😀" } };
+    // Both line endings, a comment, one event over two data lines, and no blank line after the last event.
+    const bytes = new TextEncoder().encode(
+      `: hi\r\n\r\nevent: a\r\ndata: ${event(partial)}\r\n\r\ndata: {bad\n\ndata: [DONE]\n\ndata:${event(done).replace(",", ",\ndata: ")}`,
+    );
+
+    for (const size of [1, 2, 3, 5, bytes.length]) {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let at = 0; at < bytes.length; at += size) controller.enqueue(bytes.slice(at, at + size));
+          controller.close();
+        },
+      });
+      const fetch = createMockFetch(() => new Response(body, { headers: { "content-type": "text/event-stream" } }));
+      const partials: string[] = [];
+      const result = await createChatGPTProxyProvider({ fetch }).images.generate({
+        prompt: "image",
+        onPartialImage: (image) => void partials.push(image.base64),
+      });
+      expect(partials).toEqual(["cGFydA=="]);
+      expect(result.data[0]).toMatchObject({ base64: "ZG9uZQ==", revisedPrompt: "é😀" });
+    }
+  });
+
   test("releases the response stream reader when reading fails", async () => {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {

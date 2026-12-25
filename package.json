@@ -13,7 +13,7 @@
     "demo": "bun --cwd examples/demo run dev",
     "docs": "PORT=${PORT:-3001} bun run --cwd docs dev",
     "clean": "rm -rf packages/*/dist packages/*/*.tsbuildinfo",
-    "build": "tsc -p packages/core/tsconfig.build.json && tsc -p packages/server/tsconfig.build.json && tsc -p packages/react/tsconfig.build.json && tsc -p packages/ai/tsconfig.build.json",
+    "build": "tsc --build --force packages/core/tsconfig.build.json packages/server/tsconfig.build.json packages/react/tsconfig.build.json packages/ai/tsconfig.build.json",
     "release": "bun run build && (cd packages/core && npm publish) && (cd packages/server && npm publish) && (cd packages/react && npm publish) && (cd packages/ai && npm publish)"
   },
   "devDependencies": {

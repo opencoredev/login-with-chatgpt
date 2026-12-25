@@ -854,7 +854,8 @@ describe("createChatGPTHandler", () => {
 
   test("deduplicates concurrent token refreshes for one session", async () => {
     let clock = 1000;
-    const fetch = createMockFetch((url) => {
+    let refreshing = false;
+    const fetch = createMockFetch(async (url) => {
       if (url.endsWith("/deviceauth/usercode")) {
         return jsonResponse({ device_auth_id: "dev_1", user_code: "ABCD-1234", interval: "1" });
       }
@@ -862,10 +863,14 @@ describe("createChatGPTHandler", () => {
         return jsonResponse({ authorization_code: "ac", code_challenge: "c", code_verifier: "v" });
       }
       if (url.endsWith("/oauth/token")) {
-        // exp: 2s epoch. Already expired against the mocked clock, so every
-        // getFreshTokens call would refresh without single-flight dedup.
+        // Login returns a token that has already expired against the mocked
+        // clock, so every getFreshTokens call would refresh without
+        // single-flight dedup. The refresh stays open long enough for the calls
+        // to overlap and returns a valid token, so a call that a busy machine
+        // delays past it has nothing left to refresh.
+        if (refreshing) await Bun.sleep(20);
         return jsonResponse({
-          access_token: makeJwt({ exp: 2 }),
+          access_token: makeJwt({ exp: refreshing ? 3600 : 2 }),
           refresh_token: "rt",
           id_token: makeIdToken({ accountId: "acct_1" }),
         });
@@ -884,6 +889,7 @@ describe("createChatGPTHandler", () => {
     clock += 2000;
     await handler.handler(new Request(`${BASE}/status`, { headers: { cookie } }));
 
+    refreshing = true;
     const tokenCallsBefore = fetch.calls.filter((c) => c.url.endsWith("/oauth/token")).length;
     const request = () => handler.dangerouslyGetTokens(new Request(`${BASE}/session`, { headers: { cookie } }));
     await Promise.all([request(), request(), request(), request()]);

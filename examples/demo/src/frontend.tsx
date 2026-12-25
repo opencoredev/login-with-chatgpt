@@ -5,22 +5,21 @@ import {
   useLoginWithChatGPT,
   type UseLoginWithChatGPTResult,
 } from "@opencoredev/loginwithchatgpt-react";
-import {
-  ArrowUpRight,
-  BookOpen,
-  CaretDown,
-  Check,
-  CircleNotch,
-  Copy,
-  File as FileIcon,
-  ImageSquare,
-  Lightning,
-  Paperclip,
-  PaperPlaneRight,
-  SignOut,
-  WarningCircle,
-  X,
-} from "@phosphor-icons/react";
+// One import per icon: the package root pulls 3,000 icon modules into every typecheck and dev build.
+import { ArrowUpRight } from "@phosphor-icons/react/ArrowUpRight";
+import { BookOpen } from "@phosphor-icons/react/BookOpen";
+import { CaretDown } from "@phosphor-icons/react/CaretDown";
+import { Check } from "@phosphor-icons/react/Check";
+import { CircleNotch } from "@phosphor-icons/react/CircleNotch";
+import { Copy } from "@phosphor-icons/react/Copy";
+import { File as FileIcon } from "@phosphor-icons/react/File";
+import { ImageSquare } from "@phosphor-icons/react/ImageSquare";
+import { Lightning } from "@phosphor-icons/react/Lightning";
+import { Paperclip } from "@phosphor-icons/react/Paperclip";
+import { PaperPlaneRight } from "@phosphor-icons/react/PaperPlaneRight";
+import { SignOut } from "@phosphor-icons/react/SignOut";
+import { WarningCircle } from "@phosphor-icons/react/WarningCircle";
+import { X } from "@phosphor-icons/react/X";
 import { streamText } from "ai";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";

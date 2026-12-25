@@ -83,7 +83,10 @@ export class SessionManager {
 
   async load(sessionId: string): Promise<SessionData | undefined> {
     const stored = await this.store.get(sessionId);
-    if (!stored) return undefined;
+    return stored ? this.decode(stored) : undefined;
+  }
+
+  private async decode(stored: StoredSession): Promise<SessionData> {
     let tokens = stored.tokensPlain;
     if (!tokens && stored.tokensCipher && this.secret) {
       tokens = await decryptJson<ChatGPTTokens>(stored.tokensCipher, this.secret);
@@ -99,6 +102,11 @@ export class SessionManager {
   }
 
   async save(sessionId: string, data: SessionData): Promise<void> {
+    await this.write(sessionId, data);
+  }
+
+  /** `unchangedCipher` is the stored ciphertext of `data.tokens`, when they have not changed since it was read. */
+  private async write(sessionId: string, data: SessionData, unchangedCipher?: string): Promise<void> {
     const stored: StoredSession = {
       status: data.status,
       device: data.device,
@@ -107,7 +115,7 @@ export class SessionManager {
       updatedAt: this.now(),
     };
     if (data.tokens) {
-      if (this.secret) stored.tokensCipher = await encryptJson(data.tokens, this.secret);
+      if (this.secret) stored.tokensCipher = unchangedCipher ?? (await encryptJson(data.tokens, this.secret));
       else stored.tokensPlain = data.tokens;
     }
     // A session that hasn't authenticated yet (no tokens) is only useful while
@@ -156,10 +164,12 @@ export class SessionManager {
    * most one device poll (respecting the interval) when a login is pending.
    */
   async advance(sessionId: string): Promise<SessionData> {
-    const data = await this.load(sessionId);
-    if (!data) return emptySession(this.now());
+    const stored = await this.store.get(sessionId);
+    if (!stored) return emptySession(this.now());
+    const data = await this.decode(stored);
 
     if (data.tokens) {
+      const loaded = data.tokens;
       try {
         const fresh = await ensureFreshTokens(this.config, data.tokens, {
           now: this.now,
@@ -170,7 +180,9 @@ export class SessionManager {
         data.tokens = fresh;
         data.status = "authenticated";
         data.user ??= fresh.idToken ? parseUser(fresh.idToken) : undefined;
-        await this.save(sessionId, data);
+        // Every poll renews the session's TTL, but only new tokens need encrypting.
+        const unchanged = fresh === loaded && !stored.tokensPlain;
+        await this.write(sessionId, data, unchanged ? stored.tokensCipher : undefined);
         return data;
       } catch (error) {
         if (error instanceof ChatGPTAuthError && error.code === "refresh_token_invalid") {
